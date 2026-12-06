@@ -7,6 +7,8 @@ import { getAttentionItems, getDashboardStats, getOpsStats } from "@/lib/repo/da
 import { tehranNow, weekStart } from "@/lib/dates";
 import { listBlockers, listTimeRequests } from "@/lib/repo/tasks";
 import { toPersianDigits } from "@/lib/time";
+import { BarChart } from "@/components/report-view";
+import type { ReportData } from "@/lib/phase4/reports";
 import { formatJalali } from "@/lib/time";
 
 export default async function DashboardPage() {
@@ -17,6 +19,7 @@ export default async function DashboardPage() {
     getDashboardStats(db), getAttentionItems(db), getOpsStats(db, today, weekStart(today), new Date().toISOString()),
     listBlockers(db, { status: "open" }), listTimeRequests(db, "pending"),
   ]);
+  const trend = (await db.query<{ period_from: string; data: ReportData }>(`select period_from::text, data from weekly_reports order by period_from desc limit 8`)).reverse();
   const achievement = ops.calendar_planned ? `${toPersianDigits(Math.round((ops.calendar_done / ops.calendar_planned) * 100))}٪` : "—";
   const setupMissing = [
     !env.telegramBotUsername && "TELEGRAM_BOT_USERNAME",
@@ -46,6 +49,13 @@ export default async function DashboardPage() {
         <StatCard label="موانع فعال" value={ops.blockers_open} href="/followups" tone={ops.blockers_open ? "warn" : undefined} />
         <StatCard label="تحقق تقویم (این هفته تا امروز)" value={achievement} href="/publication" />
       </div>
+
+      {trend.length > 1 && (
+        <div className="mb-6 grid gap-6 lg:grid-cols-2">
+          <Card title="روند تحقق تقویم (هفتگی)"><BarChart max={100} unit="٪" points={trend.map((t) => ({ label: formatJalali(`${t.period_from}T12:00:00Z`).split(" ").slice(0, 2).join(" "), value: t.data.current.content.calendar_achievement }))} /></Card>
+          <Card title="روند تحویل به‌موقع (هفتگی)"><BarChart max={100} unit="٪" points={trend.map((t) => ({ label: formatJalali(`${t.period_from}T12:00:00Z`).split(" ").slice(0, 2).join(" "), value: t.data.current.tasks.on_time_rate }))} /></Card>
+        </div>
+      )}
 
       <h2 className="mb-3 text-sm font-semibold text-slate-600 dark:text-slate-400">تیم و ربات</h2>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

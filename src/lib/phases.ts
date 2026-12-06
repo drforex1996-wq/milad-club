@@ -3,5 +3,6 @@
  * Imported by the webhook and the cron route so both see the same modules.
  */
 import "./phase3/register";
+import "./phase4/register";
 
-export const LOADED_PHASES = [1, 2, 3] as const;
+export const LOADED_PHASES = [1, 2, 3, 4] as const;
