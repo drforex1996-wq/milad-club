@@ -98,10 +98,18 @@ export function registerPermissions(extra: Record<string, { any: string[]; admin
 
 type CallbackHandler = (ctx: Ctx, args: string[]) => Promise<void>;
 const EXTRA_CALLBACKS: Record<string, CallbackHandler> = {};
-const EXTRA_INPUT: ((ctx: Ctx, state: import("./session").BotState, msg: TgMessage) => Promise<boolean>)[] = [];
+type InputHandler = (ctx: Ctx, state: import("./session").BotState | null, msg: TgMessage) => Promise<boolean>;
+const EXTRA_INPUT: InputHandler[] = [];
+type GroupHook = (db: Db, chatId: number, title: string | null, status: string, addedBy: number) => Promise<void>;
+const GROUP_HOOKS: GroupHook[] = [];
+
+/** Called when the bot is added to or removed from a group. */
+export function registerGroupHook(fn: GroupHook) {
+  GROUP_HOOKS.push(fn);
+}
 
 /** Lets later phases add callback handlers and text/media input handlers. */
-export function registerHandlers(callbacks: Record<string, CallbackHandler>, input?: (ctx: Ctx, state: import("./session").BotState, msg: TgMessage) => Promise<boolean>) {
+export function registerHandlers(callbacks: Record<string, CallbackHandler>, input?: InputHandler) {
   Object.assign(EXTRA_CALLBACKS, callbacks);
   if (input) EXTRA_INPUT.push(input);
 }
@@ -197,7 +205,8 @@ async function onMessage(msg: TgMessage, user: TgUser, deps: BotDeps): Promise<"
   }
 
   const state = await getState(deps.db, m.userId);
-  if (state) {
+  const hasMedia = !!(msg.photo || msg.video || msg.document || msg.audio || msg.voice || msg.animation);
+  if (state || hasMedia) {
     try {
       if (await routeInput(ctx, state, msg, text)) return "done";
     } catch (err) {
@@ -210,10 +219,10 @@ async function onMessage(msg: TgMessage, user: TgUser, deps: BotDeps): Promise<"
 }
 
 /** A message while the bot waits for input. Returns false to fall back to the menu. */
-async function routeInput(ctx: Ctx, state: import("./session").BotState, msg: TgMessage, text: string): Promise<boolean> {
-  if (await reports.onReportInput(ctx, state, msg)) return true;
+async function routeInput(ctx: Ctx, state: import("./session").BotState | null, msg: TgMessage, text: string): Promise<boolean> {
+  if (state && (await reports.onReportInput(ctx, state, msg))) return true;
   for (const h of EXTRA_INPUT) if (await h(ctx, state, msg)) return true;
-  if (!text) return false;
+  if (!text || !state) return false;
   switch (state.kind) {
     case "blocker_text":
       if (!ctx.enabled.has("task_management")) return false;
@@ -339,6 +348,11 @@ async function dispatch(ctx: Ctx, head: string, a: string[], phase: number) {
 
 async function onChatMember(update: TgUpdate, deps: BotDeps) {
   const ev = update.my_chat_member!;
+  if (ev.chat.type === "group" || ev.chat.type === "supergroup") {
+    const title = (ev.chat as { title?: string }).title ?? null;
+    for (const h of GROUP_HOOKS) await h(deps.db, ev.chat.id, title, ev.new_chat_member.status, ev.from.id);
+    return;
+  }
   if (ev.chat.type !== "private") return;
   const status = ev.new_chat_member.status;
   if (status === "kicked") await deps.store.setBlocked(ev.from.id, true);

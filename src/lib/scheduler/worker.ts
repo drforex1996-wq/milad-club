@@ -20,7 +20,7 @@ export interface Job {
   payload: Record<string, unknown>; run_at: string; attempts: number; max_attempts: number; created_at: string;
 }
 
-type Outcome =
+export type Outcome =
   | { status: "sent"; messageId: number | null }
   | { status: "skipped"; reason: string };
 
@@ -30,6 +30,13 @@ const AUTOMATED = /^(schedule|reminder|alert|report\.custom)/;
 const COMPOSERS: Record<string, (db: Db, job: Job, now: Date) => Promise<View | { skip: string }>> = {};
 export function registerComposer(kind: string, fn: (db: Db, job: Job, now: Date) => Promise<View | { skip: string }>) {
   COMPOSERS[kind] = fn;
+}
+
+/** Deliverers own the whole send (e.g. copying media). They may throw TelegramApiError like deliver(). */
+export type Deliverer = (db: Db, tg: TelegramClient, job: Job, now: Date) => Promise<Outcome>;
+const DELIVERERS: Record<string, Deliverer> = {};
+export function registerDeliverer(kind: string, fn: Deliverer) {
+  DELIVERERS[kind] = fn;
 }
 
 export async function runWorker(db: Db, tg: TelegramClient, now: Date, limit = 25, opts: { sleepMs?: number } = {}): Promise<{ sent: number; skipped: number; failed: number; retried: number }> {
@@ -44,7 +51,8 @@ export async function runWorker(db: Db, tg: TelegramClient, now: Date, limit = 2
       continue;
     }
     try {
-      const outcome = await deliver(db, tg, job, now);
+      const custom = DELIVERERS[job.kind];
+      const outcome = custom ? await custom(db, tg, job, now) : await deliver(db, tg, job, now);
       await finish(db, job.id, outcome);
       stats[outcome.status === "sent" ? "sent" : "skipped"]++;
     } catch (err) {

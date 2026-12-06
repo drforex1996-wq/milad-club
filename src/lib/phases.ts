@@ -1,5 +1,7 @@
 /**
- * Registers the bot handlers, job composers and planners of every phase.
+ * Registers the bot handlers, queue deliverers and planners of every phase.
  * Imported by the webhook and the cron route so both see the same modules.
  */
-export const LOADED_PHASES = [1, 2] as const;
+import "./phase3/register";
+
+export const LOADED_PHASES = [1, 2, 3] as const;
