@@ -10,6 +10,8 @@ import { toPersianDigits } from "@/lib/time";
 import { BarChart } from "@/components/report-view";
 import type { ReportData } from "@/lib/phase4/reports";
 import { formatJalali } from "@/lib/time";
+import { moduleOn } from "@/lib/auth/guard";
+import { workload } from "@/lib/repo/workload";
 
 export default async function DashboardPage() {
   await requireAdmin();
@@ -20,6 +22,9 @@ export default async function DashboardPage() {
     listBlockers(db, { status: "open" }), listTimeRequests(db, "pending"),
   ]);
   const trend = (await db.query<{ period_from: string; data: ReportData }>(`select period_from::text, data from weekly_reports order by period_from desc limit 8`)).reverse();
+  const [ideasOn, workloadOn] = await Promise.all([moduleOn("idea_bank"), moduleOn("workload_management")]);
+  const newIdeas = ideasOn ? (await db.query<{ n: number }>(`select count(*)::int as n from ideas where status = 'new'`))[0].n : null;
+  const overloaded = workloadOn ? (await workload(db)).filter((w) => w.state === "over").length : null;
   const achievement = ops.calendar_planned ? `${toPersianDigits(Math.round((ops.calendar_done / ops.calendar_planned) * 100))}٪` : "—";
   const setupMissing = [
     !env.telegramBotUsername && "TELEGRAM_BOT_USERNAME",
@@ -48,6 +53,8 @@ export default async function DashboardPage() {
         <StatCard label="گزارش‌های ثبت‌نشده" value={ops.reports_missing} href="/reports?status=pending" tone={ops.reports_missing ? "warn" : undefined} />
         <StatCard label="موانع فعال" value={ops.blockers_open} href="/followups" tone={ops.blockers_open ? "warn" : undefined} />
         <StatCard label="تحقق تقویم (این هفته تا امروز)" value={achievement} href="/publication" />
+        {newIdeas != null && <StatCard label="ایده‌های جدید" value={newIdeas} href="/ideas" />}
+        {overloaded != null && <StatCard label="اعضای بیش از ظرفیت" value={overloaded} href="/workload" tone={overloaded ? "warn" : undefined} />}
       </div>
 
       {trend.length > 1 && (

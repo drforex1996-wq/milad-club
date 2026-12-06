@@ -26,5 +26,7 @@ export const env = {
   },
   /** Shared secret for /api/cron/tick (Vercel Cron sends it as a Bearer token). */
   get cronSecret() { return optional("CRON_SECRET"); },
+  /** Anthropic API key for the optional AI modules. Without it no AI call is ever made. */
+  get anthropicApiKey() { return optional("ANTHROPIC_API_KEY"); },
   get isProduction() { return process.env.NODE_ENV === "production"; },
 };

@@ -6,7 +6,7 @@
  */
 
 /** Build phase currently deployed. Features from later phases have no handlers yet. */
-export const CURRENT_PHASE = 4;
+export const CURRENT_PHASE = 5;
 
 export type FeatureKey =
   | "authentication" | "authorization" | "team_management" | "feature_control"

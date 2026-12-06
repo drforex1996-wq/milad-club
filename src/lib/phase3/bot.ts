@@ -69,7 +69,7 @@ export async function onMediaInput(ctx: Ctx, state: BotState | null, msg: TgMess
     }
     return false;
   }
-  if (state && state.kind.startsWith("report_")) return false;
+  if (state && (state.kind.startsWith("report_") || state.kind.startsWith("idea_"))) return false;
   if (!ctx.enabled.has("smart_media_distribution") && !ctx.enabled.has("content_approval")) return false;
   const perm = await mediaPermissions(ctx.db, ctx.member.userId);
   if (!perm.canSend && !ctx.enabled.has("content_approval")) {

@@ -4,5 +4,6 @@
  */
 import "./phase3/register";
 import "./phase4/register";
+import "./phase5/register";
 
-export const LOADED_PHASES = [1, 2, 3, 4] as const;
+export const LOADED_PHASES = [1, 2, 3, 4, 5] as const;
