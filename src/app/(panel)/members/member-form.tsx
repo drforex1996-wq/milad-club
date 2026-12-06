@@ -40,12 +40,14 @@ export function MemberForm({ action, member, options, submitLabel }: {
         options={WEEKDAYS.map((d) => ({ value: String(d.value), label: d.label }))}
         defaultValues={(member?.work_days ?? [6, 0, 1, 2, 3, 4]).map(String)} />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <TextField name="work_start" label="شروع فعالیت" dir="ltr" defaultValue={member?.work_start.slice(0, 5) ?? "08:00"} />
         <TextField name="work_end" label="پایان فعالیت" dir="ltr" defaultValue={member?.work_end.slice(0, 5) ?? "16:00"} />
-        <TextField name="warmup_time" label="پیام صبحگاهی" dir="ltr" defaultValue={member?.warmup_time.slice(0, 5) ?? "08:00"} />
-        <TextField name="checkout_time" label="گزارش پایان روز" dir="ltr" defaultValue={member?.checkout_time.slice(0, 5) ?? "16:00"} />
+        <TextField name="warmup_time" label="پیام صبحگاهی" dir="ltr" defaultValue={member?.warmup_time} placeholder="پیش‌فرض" />
+        <TextField name="midday_time" label="بررسی میان‌روز" dir="ltr" defaultValue={member?.midday_time} placeholder="پیش‌فرض" />
+        <TextField name="checkout_time" label="گزارش پایان روز" dir="ltr" defaultValue={member?.checkout_time} placeholder="پیش‌فرض" />
       </div>
+      <p className="-mt-3 text-xs text-slate-500">ساعت‌های پیام را خالی بگذارید تا زمان عنوان شغلی یا زمان پیش‌فرض سازمان (صفحه اتوماسیون‌ها) اعمال شود.</p>
 
       {options.platforms.length > 0 && (
         <CheckboxGroup name="platform_ids" label="پلتفرم‌های تحت مسئولیت"

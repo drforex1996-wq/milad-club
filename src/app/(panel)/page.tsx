@@ -3,13 +3,21 @@ import { Badge, Card, EmptyState, PageHeader, StatCard } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
-import { getAttentionItems, getDashboardStats } from "@/lib/repo/dashboard";
+import { getAttentionItems, getDashboardStats, getOpsStats } from "@/lib/repo/dashboard";
+import { tehranNow, weekStart } from "@/lib/dates";
+import { listBlockers, listTimeRequests } from "@/lib/repo/tasks";
+import { toPersianDigits } from "@/lib/time";
 import { formatJalali } from "@/lib/time";
 
 export default async function DashboardPage() {
   await requireAdmin();
   const db = getDb();
-  const [stats, attention] = await Promise.all([getDashboardStats(db), getAttentionItems(db)]);
+  const today = tehranNow().date;
+  const [stats, attention, ops, blockers, requests] = await Promise.all([
+    getDashboardStats(db), getAttentionItems(db), getOpsStats(db, today, weekStart(today), new Date().toISOString()),
+    listBlockers(db, { status: "open" }), listTimeRequests(db, "pending"),
+  ]);
+  const achievement = ops.calendar_planned ? `${toPersianDigits(Math.round((ops.calendar_done / ops.calendar_planned) * 100))}٪` : "—";
   const setupMissing = [
     !env.telegramBotUsername && "TELEGRAM_BOT_USERNAME",
     !env.appUrl && "APP_URL",
@@ -26,6 +34,20 @@ export default async function DashboardPage() {
         </div>
       )}
 
+      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-5">
+        <StatCard label="وظایف امروز" value={ops.tasks_today} href="/tasks" />
+        <StatCard label="تکمیل‌شده امروز" value={ops.tasks_completed_today} href="/tasks?status=completed" />
+        <StatCard label="وظایف معوق" value={ops.tasks_overdue} href="/tasks?status=overdue" tone={ops.tasks_overdue ? "warn" : undefined} />
+        <StatCard label="محتواهای امروز" value={ops.content_today} href="/calendar?view=day" />
+        <StatCard label="منتشرشده امروز" value={ops.published_today} href="/publication" />
+        <StatCard label="منتظر تأیید" value={ops.awaiting_approval} href="/calendar?view=kanban" />
+        <StatCard label="گزارش‌های دریافت‌شده" value={ops.reports_received} href="/reports" />
+        <StatCard label="گزارش‌های ثبت‌نشده" value={ops.reports_missing} href="/reports?status=pending" tone={ops.reports_missing ? "warn" : undefined} />
+        <StatCard label="موانع فعال" value={ops.blockers_open} href="/followups" tone={ops.blockers_open ? "warn" : undefined} />
+        <StatCard label="تحقق تقویم (این هفته تا امروز)" value={achievement} href="/publication" />
+      </div>
+
+      <h2 className="mb-3 text-sm font-semibold text-slate-600 dark:text-slate-400">تیم و ربات</h2>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard label="اعضای فعال" value={stats.active_members} href="/members?status=active" />
         <StatCard label="متصل به ربات" value={stats.linked} href="/members?telegram=linked" />
@@ -37,8 +59,14 @@ export default async function DashboardPage() {
         <StatCard label="خطای ربات (۲۴ ساعت)" value={stats.failed_updates_24h} tone={stats.failed_updates_24h ? "warn" : undefined} />
       </div>
 
-      <Card title="موارد نیازمند توجه" className="mt-6">
-        {attention.length === 0 ? (
+      <Card title="مرکز توجه مدیر" className="mt-6">
+        {(blockers.length > 0 || requests.length > 0) && (
+          <ul className="mb-3 space-y-2 border-b border-slate-100 pb-3 text-sm dark:border-slate-800">
+            {blockers.slice(0, 5).map((b) => <li key={b.id} className="flex justify-between gap-2"><span>🚧 {b.user_name}: {b.task ?? b.description ?? "مانع اجرایی"}</span><Link href="/followups" className="text-brand">رسیدگی</Link></li>)}
+            {requests.slice(0, 5).map((r) => <li key={r.id} className="flex justify-between gap-2"><span>🕒 درخواست تغییر زمان: {r.user_name}{r.task ? ` — ${r.task}` : ""}</span><Link href="/followups" className="text-brand">بررسی</Link></li>)}
+          </ul>
+        )}
+        {attention.length === 0 && blockers.length === 0 && requests.length === 0 ? (
           <EmptyState title="موردی برای پیگیری نیست." />
         ) : (
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -59,9 +87,6 @@ export default async function DashboardPage() {
         )}
       </Card>
 
-      <p className="mt-6 text-xs text-slate-500">
-        شاخص‌های عملیاتی (وظایف، محتوا، گزارش‌ها و انتشار) با راه‌اندازی فاز ۲ به این صفحه اضافه می‌شوند.
-      </p>
     </>
   );
 }

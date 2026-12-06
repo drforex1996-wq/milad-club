@@ -13,8 +13,10 @@ export interface MemberInput {
   workDays: number[];
   workStart: string;
   workEnd: string;
-  warmupTime: string;
-  checkoutTime: string;
+  /** null = use the job-title or organisation default */
+  warmupTime: string | null;
+  checkoutTime: string | null;
+  middayTime: string | null;
   platformIds: string[];
   canSendMedia: boolean;
   canBroadcast: boolean;
@@ -86,12 +88,22 @@ export function parseMemberInput(form: RawForm, opts: { selfId?: string } = {}):
   if (workDays.length === 0 && !errors.work_days) errors.work_days = "دست‌کم یک روز کاری انتخاب کنید.";
 
   const times: Record<string, string> = {};
-  for (const [key, def] of [["work_start", "08:00"], ["work_end", "16:00"], ["warmup_time", "08:00"], ["checkout_time", "16:00"]] as const) {
+  for (const [key, def] of [["work_start", "08:00"], ["work_end", "16:00"]] as const) {
     const raw = str(form, key) || def;
     const parsed = parseTimeOfDay(raw);
     if (!parsed) errors[key] = "ساعت را به شکل ۰۸:۰۰ وارد کنید.";
     times[key] = parsed ?? def;
   }
+  const optionalTime = (key: string): string | null => {
+    const raw = str(form, key);
+    if (!raw) return null;
+    const parsed = parseTimeOfDay(raw);
+    if (!parsed) errors[key] = "ساعت را به شکل ۰۸:۰۰ وارد کنید یا خالی بگذارید.";
+    return parsed;
+  };
+  const warmupTime = optionalTime("warmup_time");
+  const checkoutTime = optionalTime("checkout_time");
+  const middayTime = optionalTime("midday_time");
   if (!errors.work_start && !errors.work_end && times.work_end <= times.work_start) {
     errors.work_end = "ساعت پایان باید بعد از ساعت شروع باشد.";
   }
@@ -106,7 +118,7 @@ export function parseMemberInput(form: RawForm, opts: { selfId?: string } = {}):
       fullName, avatarUrl, role, jobTitleId, responsibilities, managerId, email,
       workDays: workDays.sort((a, b) => ((a + 1) % 7) - ((b + 1) % 7)),
       workStart: times.work_start, workEnd: times.work_end,
-      warmupTime: times.warmup_time, checkoutTime: times.checkout_time,
+      warmupTime, checkoutTime, middayTime,
       platformIds,
       canSendMedia: bool(form, "can_send_media"),
       canBroadcast: bool(form, "can_broadcast"),

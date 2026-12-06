@@ -64,7 +64,8 @@ export function createBotStore(db: Db): BotStore {
       }>(
         `select u.full_name, u.role, j.title as job_title, m.full_name as manager_name, u.work_days,
                 u.work_start::text as work_start, u.work_end::text as work_end,
-                u.warmup_time::text as warmup_time, u.checkout_time::text as checkout_time,
+                to_char(effective_schedule_time('daily_warmup', u.id), 'HH24:MI') as warmup_time,
+                to_char(effective_schedule_time('daily_checkout', u.id), 'HH24:MI') as checkout_time,
                 coalesce((select array_agg(p.name order by p.sort_order) from user_platforms up
                            join platforms p on p.id = up.platform_id
                           where up.user_id = u.id and p.deleted_at is null and p.is_active), '{}') as platforms,

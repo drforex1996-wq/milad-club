@@ -76,27 +76,29 @@ test("default enabled/disabled sets follow the spec", () => {
 
 test("only implemented features are usable", () => {
   assert.equal(isImplemented("team_management"), true);
-  assert.equal(isImplemented("content_calendar"), false);
+  assert.equal(isImplemented("content_calendar", 1), false);
   assert.equal(isImplemented("content_calendar", 2), true);
-  assert.deepEqual([...usableFeatures(["team_management", "content_calendar", "nope"])], ["team_management"]);
+  assert.deepEqual([...usableFeatures(["team_management", "content_calendar", "nope"], 1)], ["team_management"]);
+  assert.deepEqual([...usableFeatures(["team_management", "content_calendar", "idea_bank"], 2)], ["team_management", "content_calendar"]);
 });
 
 test("bot menu shows no button without a working handler", () => {
   const all = new Set(FEATURES.map((f) => f.key));
-  const member = visibleItems("TEAM_MEMBER", all).map((i) => i.action);
+  const member = visibleItems("TEAM_MEMBER", all, 1).map((i) => i.action);
   assert.deepEqual(member, ["profile", "help"]);
-  const admin = mainMenuKeyboard("ADMIN", all, "https://panel.example.com").inline_keyboard.flat();
+  const admin = mainMenuKeyboard("ADMIN", all, "https://panel.example.com", 1).inline_keyboard.flat();
   assert.deepEqual(admin.map((b) => b.callback_data ?? b.url), ["https://panel.example.com", "profile", "help"]);
   // Panel button disappears without a URL instead of being broken.
-  assert.equal(mainMenuKeyboard("ADMIN", all, null).inline_keyboard.flat().length, 2);
+  assert.equal(mainMenuKeyboard("ADMIN", all, null, 1).inline_keyboard.flat().length, 2);
   // In phase 2 the calendar items appear when their feature is on…
   assert.ok(visibleItems("TEAM_MEMBER", all, 2).some((i) => i.action === "today"));
   // …and disappear when it is off.
   const noCalendar = new Set([...all].filter((k) => k !== "content_calendar"));
   assert.ok(!visibleItems("TEAM_MEMBER", noCalendar, 2).some((i) => i.action === "today"));
-  assert.equal(isActionAllowed("tasks", "TEAM_MEMBER", all), false, "phase 2 action refused in phase 1");
-  assert.equal(isActionAllowed("panel", "ADMIN", all), false, "URL buttons are not callbacks");
-  assert.equal(isActionAllowed("profile", "TEAM_MEMBER", all), true);
+  assert.equal(isActionAllowed("tasks", "TEAM_MEMBER", all, 1), false, "phase 2 action refused in phase 1");
+  assert.deepEqual(visibleItems("TEAM_MEMBER", all, 2).map((i) => i.action), ["today", "tomorrow", "after", "tasks", "report", "pub", "blocker", "profile", "help"]);
+  assert.equal(isActionAllowed("panel", "ADMIN", all, 1), false, "URL buttons are not callbacks");
+  assert.equal(isActionAllowed("profile", "TEAM_MEMBER", all, 1), true);
 });
 
 test("member form validation", () => {

@@ -158,3 +158,19 @@ export function SubmitButton({ children, variant = "primary" }: { children: Reac
     </button>
   );
 }
+
+export function MultiSelect({ name, label, options, defaultValues, hint }: {
+  name: string; label: string; options: { value: string; label: string }[]; defaultValues: string[]; hint?: string;
+}) {
+  const { error, value } = useField(name, defaultValues);
+  const selected = Array.isArray(value) ? value : value ? [value] : [];
+  return (
+    <div>
+      <Label htmlFor={name} hint={hint}>{label}</Label>
+      <select id={name} name={name} multiple defaultValue={selected} size={Math.min(6, Math.max(3, options.length))} className={inputCls}>
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+      <ErrorText error={error} />
+    </div>
+  );
+}

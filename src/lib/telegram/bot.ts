@@ -1,22 +1,25 @@
 import { sha256Hex } from "../crypto";
-import { usableFeatures } from "../features/registry";
+import type { Db } from "../db-types";
+import { DomainError } from "../errors";
+import { CURRENT_PHASE, usableFeatures } from "../features/registry";
 import { TelegramApiError, type TelegramClient } from "./client";
-import { backKeyboard, isActionAllowed, mainMenuKeyboard, type Role } from "./menus";
+import { answer, send, show, type Ctx, type Member } from "./context";
+import * as admin from "./handlers/admin";
+import * as member from "./handlers/member";
+import * as pub from "./handlers/publication";
+import * as reports from "./handlers/reports";
+import { backKeyboard, mainMenuKeyboard, type Role } from "./menus";
+import { clearState, getState } from "./session";
 import { T, helpText, menuText, profileText, welcomeText, type MemberProfile } from "./texts";
-import type { InlineKeyboard, TgCallbackQuery, TgMessage, TgUpdate, TgUser } from "./types";
+import type { TgCallbackQuery, TgMessage, TgUpdate, TgUser } from "./types";
 
-export interface LinkedMember {
-  userId: string;
-  fullName: string;
-  role: Role;
-  status: "active" | "inactive";
-}
+export interface LinkedMember extends Member {}
 
 export type RedeemResult =
   | "ok" | "already_linked" | "invalid" | "expired" | "revoked" | "used"
   | "user_inactive" | "telegram_linked_elsewhere" | "user_linked_elsewhere";
 
-/** Everything the bot needs from the database. Implemented in src/lib/repo/bot-store.ts. */
+/** Database operations used by the core of the bot. Implemented in src/lib/repo/bot-store.ts. */
 export interface BotStore {
   claimUpdate(updateId: number, kind: string, telegramUserId: number | null): Promise<boolean>;
   finishUpdate(updateId: number, status: "done" | "failed" | "ignored", error?: string): Promise<void>;
@@ -30,15 +33,85 @@ export interface BotStore {
 
 export interface BotDeps {
   store: BotStore;
+  db: Db;
   tg: TelegramClient;
   /** Absolute URL of the admin panel, shown to admins as a button. */
   panelUrl: string | null;
+  now?: () => Date;
+  phase?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
 export type HandleOutcome = "done" | "ignored" | "duplicate" | "failed";
 
 const START_TOKEN = /^[A-Za-z0-9_-]{20,64}$/;
+
+/**
+ * Who may press what. Every callback is checked against this table using
+ * the member's role and the features effective for them right now.
+ * Unknown callbacks are refused.
+ */
+const PERMS: Record<string, { any: string[]; admin?: boolean }> = {
+  menu: { any: ["authentication"] },
+  profile: { any: ["team_management"] },
+  help: { any: ["authentication"] },
+  today: { any: ["content_calendar", "task_management"] },
+  tomorrow: { any: ["content_calendar", "task_management"] },
+  after: { any: ["content_calendar", "task_management"] },
+  day: { any: ["content_calendar", "task_management"] },
+  tasks: { any: ["task_management"] },
+  t: { any: ["task_management"] },
+  ts: { any: ["task_management"] },
+  tp: { any: ["task_management"] },
+  blocker: { any: ["task_management"] },
+  bt: { any: ["task_management"] },
+  bc: { any: ["task_management"] },
+  bn: { any: ["task_management"] },
+  tr: { any: ["task_management"] },
+  report: { any: ["interactive_reporting", "daily_checkout"] },
+  rs: { any: ["interactive_reporting", "daily_checkout", "midday_check"] },
+  rq: { any: ["interactive_reporting", "daily_checkout", "midday_check"] },
+  rm: { any: ["interactive_reporting", "daily_checkout", "midday_check"] },
+  rt: { any: ["interactive_reporting", "daily_checkout", "midday_check"] },
+  w: { any: ["daily_warmup"] },
+  pub: { any: ["publication_tracking"] },
+  pv: { any: ["publication_tracking"] },
+  ps: { any: ["publication_tracking"] },
+  pr: { any: ["publication_tracking"] },
+  po: { any: ["publication_tracking"] },
+  pp: { any: ["publication_tracking"] },
+  pk: { any: ["publication_tracking"] },
+  a_today: { any: ["task_management"], admin: true },
+  a_calendar: { any: ["content_calendar"], admin: true },
+  ac: { any: ["content_calendar"], admin: true },
+  a_followup: { any: ["delay_alerts"], admin: true },
+  a_broadcast: { any: ["team_management"], admin: true },
+  ab: { any: ["team_management"], admin: true },
+  abc: { any: ["team_management"], admin: true },
+  abx: { any: ["team_management"], admin: true },
+};
+
+/** Extra permission entries registered by later phases. */
+export function registerPermissions(extra: Record<string, { any: string[]; admin?: boolean }>) {
+  Object.assign(PERMS, extra);
+}
+
+type CallbackHandler = (ctx: Ctx, args: string[]) => Promise<void>;
+const EXTRA_CALLBACKS: Record<string, CallbackHandler> = {};
+const EXTRA_INPUT: ((ctx: Ctx, state: import("./session").BotState, msg: TgMessage) => Promise<boolean>)[] = [];
+
+/** Lets later phases add callback handlers and text/media input handlers. */
+export function registerHandlers(callbacks: Record<string, CallbackHandler>, input?: (ctx: Ctx, state: import("./session").BotState, msg: TgMessage) => Promise<boolean>) {
+  Object.assign(EXTRA_CALLBACKS, callbacks);
+  if (input) EXTRA_INPUT.push(input);
+}
+
+export function isAllowed(head: string, role: Role, enabled: ReadonlySet<string>): boolean {
+  const p = PERMS[head];
+  if (!p) return false;
+  if (p.admin && role !== "ADMIN") return false;
+  return p.any.some((f) => enabled.has(f));
+}
 
 function kindOf(u: TgUpdate): { kind: string; user: TgUser | null } {
   if (u.message) return { kind: "message", user: u.message.from ?? null };
@@ -49,7 +122,6 @@ function kindOf(u: TgUpdate): { kind: string; user: TgUser | null } {
 
 export async function handleUpdate(update: TgUpdate, deps: BotDeps): Promise<HandleOutcome> {
   const { kind, user } = kindOf(update);
-  // Updates we never act on are dropped without touching the database.
   if (kind === "other" || !user || user.is_bot) return "ignored";
 
   const claimed = await deps.store.claimUpdate(update.update_id, kind, user.id);
@@ -71,143 +143,197 @@ export async function handleUpdate(update: TgUpdate, deps: BotDeps): Promise<Han
   }
 }
 
-async function send(deps: BotDeps, chatId: number, text: string, keyboard?: InlineKeyboard) {
-  await deps.tg.call("sendMessage", {
-    chat_id: chatId,
-    text,
-    parse_mode: "HTML",
-    link_preview_options: { is_disabled: true },
-    ...(keyboard ? { reply_markup: keyboard } : {}),
-  });
+async function enabledFor(deps: BotDeps, userId: string): Promise<Set<string>> {
+  return usableFeatures(await deps.store.enabledFeatures(userId), deps.phase ?? CURRENT_PHASE);
 }
 
-/** Edit the menu message in place; fall back to a new message if it cannot be edited. */
-async function show(deps: BotDeps, msg: TgMessage | undefined, chatId: number, text: string, keyboard: InlineKeyboard) {
-  if (msg) {
-    try {
-      await deps.tg.call("editMessageText", {
-        chat_id: chatId,
-        message_id: msg.message_id,
-        text,
-        parse_mode: "HTML",
-        link_preview_options: { is_disabled: true },
-        reply_markup: keyboard,
-      });
-      return;
-    } catch (err) {
-      if (err instanceof TelegramApiError && err.isNotModified) return;
-      if (!(err instanceof TelegramApiError) || err.errorCode !== 400) throw err;
-    }
-  }
-  await send(deps, chatId, text, keyboard);
+function context(deps: BotDeps, m: Member, enabled: Set<string>, chatId: number, extra: Partial<Ctx> = {}): Ctx {
+  return {
+    db: deps.db, tg: deps.tg, member: m, enabled, chatId, now: deps.now?.() ?? new Date(), panelUrl: deps.panelUrl, answered: false,
+    getProfile: (id) => deps.store.getProfile(id), ...extra,
+  };
 }
 
-async function enabledSet(deps: BotDeps, userId: string): Promise<Set<string>> {
-  return usableFeatures(await deps.store.enabledFeatures(userId));
+async function menu(ctx: Ctx, phase: number, intro?: string) {
+  const view = { text: intro ?? menuText(ctx.member.fullName), keyboard: mainMenuKeyboard(ctx.member.role, ctx.enabled, ctx.panelUrl, phase) };
+  if (ctx.callback) await show(ctx, view);
+  else await send(ctx, view.text, view.keyboard);
 }
 
 async function onMessage(msg: TgMessage, user: TgUser, deps: BotDeps): Promise<"done" | "ignored"> {
-  // Phase 1 works in private chats only; never answer in groups.
   if (msg.chat.type !== "private") return "ignored";
   const chatId = msg.chat.id;
   const text = (msg.text ?? "").trim();
-
+  const phase = deps.phase ?? CURRENT_PHASE;
   const startMatch = /^\/start(?:@\w+)?(?:\s+(\S+))?$/.exec(text);
   const payload = startMatch?.[1];
+  const reply = (t: string) => send({ tg: deps.tg, chatId }, t);
 
   if (payload) {
-    if (!START_TOKEN.test(payload)) {
-      await send(deps, chatId, T.invite.invalid);
-      return "done";
-    }
+    if (!START_TOKEN.test(payload)) { await reply(T.invite.invalid); return "done"; }
     const { result, userId } = await deps.store.redeemInvitation(sha256Hex(payload), user, chatId);
     if ((result === "ok" || result === "already_linked") && userId) {
-      const member = await deps.store.findMemberByTelegramId(user.id);
-      if (member) {
-        const enabled = await enabledSet(deps, member.userId);
-        await send(deps, chatId, welcomeText(member.fullName, result === "ok"),
-          mainMenuKeyboard(member.role, enabled, deps.panelUrl));
+      const m = await deps.store.findMemberByTelegramId(user.id);
+      if (m) {
+        const ctx = context(deps, m, await enabledFor(deps, m.userId), chatId);
+        await menu(ctx, phase, welcomeText(m.fullName, result === "ok"));
         return "done";
       }
     }
-    await send(deps, chatId, T.invite[result] ?? T.invite.invalid);
+    await reply(T.invite[result] ?? T.invite.invalid);
     return "done";
   }
 
-  const member = await deps.store.findMemberByTelegramId(user.id);
-  if (!member) {
-    await send(deps, chatId, T.notRegistered);
+  const m = await deps.store.findMemberByTelegramId(user.id);
+  if (!m) { await reply(T.notRegistered); return "done"; }
+  if (m.status !== "active") { await reply(T.inactive); return "done"; }
+  await deps.store.touchActivity(m.userId);
+  const ctx = context(deps, m, await enabledFor(deps, m.userId), chatId);
+
+  if (startMatch || text === "/menu") {
+    await clearState(deps.db, m.userId);
+    await menu(ctx, phase, startMatch ? welcomeText(m.fullName, false) : undefined);
     return "done";
   }
-  if (member.status !== "active") {
-    await send(deps, chatId, T.inactive);
-    return "done";
+
+  const state = await getState(deps.db, m.userId);
+  if (state) {
+    try {
+      if (await routeInput(ctx, state, msg, text)) return "done";
+    } catch (err) {
+      if (err instanceof DomainError) { await send(ctx, `⚠️ ${err.message}`); return "done"; }
+      throw err;
+    }
   }
-  await deps.store.touchActivity(member.userId);
-  const enabled = await enabledSet(deps, member.userId);
-  await send(deps, chatId, startMatch ? welcomeText(member.fullName, false) : menuText(member.fullName),
-    mainMenuKeyboard(member.role, enabled, deps.panelUrl));
+  await menu(ctx, phase);
   return "done";
 }
 
-async function answer(deps: BotDeps, cb: TgCallbackQuery, text?: string, alert = false) {
-  try {
-    await deps.tg.call("answerCallbackQuery", { callback_query_id: cb.id, ...(text ? { text, show_alert: alert } : {}) });
-  } catch (err) {
-    // A stale callback (older than ~15 minutes) cannot be answered; not an error for us.
-    if (!(err instanceof TelegramApiError && err.errorCode === 400)) throw err;
+/** A message while the bot waits for input. Returns false to fall back to the menu. */
+async function routeInput(ctx: Ctx, state: import("./session").BotState, msg: TgMessage, text: string): Promise<boolean> {
+  if (await reports.onReportInput(ctx, state, msg)) return true;
+  for (const h of EXTRA_INPUT) if (await h(ctx, state, msg)) return true;
+  if (!text) return false;
+  switch (state.kind) {
+    case "blocker_text":
+      if (!ctx.enabled.has("task_management")) return false;
+      await member.submitBlocker(ctx, state, text.slice(0, 2000));
+      return true;
+    case "time_reason":
+      if (!ctx.enabled.has("task_management")) return false;
+      await member.submitTimeRequest(ctx, state, text.slice(0, 1000));
+      return true;
+    case "broadcast_text":
+      if (ctx.member.role !== "ADMIN") return false;
+      await admin.onBroadcastText(ctx, state, text);
+      return true;
+    default:
+      if (ctx.enabled.has("publication_tracking") && (await pub.onPubInput(ctx, state, text))) return true;
+      return false;
   }
 }
 
-async function onCallback(cb: TgCallbackQuery, deps: BotDeps) {
-  const chatId = cb.message?.chat.id ?? cb.from.id;
-  if (cb.message && cb.message.chat.type !== "private") {
-    await answer(deps, cb);
-    return;
-  }
+async function onCallback(cbq: TgCallbackQuery, deps: BotDeps) {
+  const chatId = cbq.message?.chat.id ?? cbq.from.id;
+  const answerBare = async (text?: string, alert = false) => {
+    try {
+      await deps.tg.call("answerCallbackQuery", { callback_query_id: cbq.id, ...(text ? { text, show_alert: alert } : {}) });
+    } catch (err) {
+      if (!(err instanceof TelegramApiError && err.errorCode === 400)) throw err;
+    }
+  };
+  if (cbq.message && cbq.message.chat.type !== "private") { await answerBare(); return; }
 
   // Every callback is re-authorised from the Telegram user id; callback data is never trusted.
-  const member = await deps.store.findMemberByTelegramId(cb.from.id);
-  if (!member) {
-    await answer(deps, cb, T.noAccess, true);
-    return;
-  }
-  if (member.status !== "active") {
-    await answer(deps, cb, T.inactive, true);
-    return;
-  }
-  await deps.store.touchActivity(member.userId);
-  const enabled = await enabledSet(deps, member.userId);
-  const action = (cb.data ?? "").slice(0, 64);
+  const m = await deps.store.findMemberByTelegramId(cbq.from.id);
+  if (!m) { await answerBare(T.noAccess, true); return; }
+  if (m.status !== "active") { await answerBare(T.inactive, true); return; }
+  await deps.store.touchActivity(m.userId);
+  const phase = deps.phase ?? CURRENT_PHASE;
+  const ctx = context(deps, m, await enabledFor(deps, m.userId), chatId, { message: cbq.message, callback: cbq });
 
-  if (action === "menu") {
-    await answer(deps, cb);
-    await show(deps, cb.message, chatId, menuText(member.fullName), mainMenuKeyboard(member.role, enabled, deps.panelUrl));
-    return;
-  }
+  const data = (cbq.data ?? "").slice(0, 64);
+  const [head, ...args] = data.split(":");
 
-  if (!isActionAllowed(action, member.role, enabled)) {
+  if (!isAllowed(head, m.role, ctx.enabled)) {
     // Disabled feature, a later phase, or forged data: refuse and refresh the menu.
-    await answer(deps, cb, T.featureOff, true);
-    await show(deps, cb.message, chatId, menuText(member.fullName), mainMenuKeyboard(member.role, enabled, deps.panelUrl));
+    await answer(ctx, T.featureOff, true);
+    await menu(ctx, phase);
     return;
   }
 
-  switch (action) {
+  try {
+    await dispatch(ctx, head, args, phase);
+  } catch (err) {
+    if (err instanceof DomainError) {
+      await answer(ctx, err.message, true);
+      return;
+    }
+    throw err;
+  } finally {
+    await answer(ctx);
+  }
+}
+
+async function dispatch(ctx: Ctx, head: string, a: string[], phase: number) {
+  const n = (i: number) => Number(a[i]);
+  switch (head) {
+    case "menu":
+      await clearState(ctx.db, ctx.member.userId);
+      await answer(ctx);
+      return menu(ctx, phase);
     case "profile": {
-      const profile = await deps.store.getProfile(member.userId);
-      await answer(deps, cb);
-      await show(deps, cb.message, chatId, profile ? profileText(profile) : T.error, backKeyboard());
-      return;
+      const p = await ctx.getProfile(ctx.member.userId);
+      await answer(ctx);
+      return show(ctx, { text: p ? profileText(p) : T.error, keyboard: backKeyboard() });
     }
-    case "help": {
-      await answer(deps, cb);
-      await show(deps, cb.message, chatId, helpText(member.role === "ADMIN"), backKeyboard());
-      return;
+    case "help":
+      await answer(ctx);
+      return show(ctx, { text: helpText(ctx.member.role === "ADMIN"), keyboard: backKeyboard() });
+    case "today": return member.onDay(ctx, 0);
+    case "tomorrow": return member.onDay(ctx, 1);
+    case "after": return member.onDay(ctx, 2);
+    case "day": return member.onDay(ctx, n(0));
+    case "tasks": return member.onTasks(ctx);
+    case "t": return member.onTask(ctx, a[0]);
+    case "ts": return member.onTaskStatus(ctx, a[0], a[1]);
+    case "tp": return member.onTaskProgress(ctx, a[0], n(1));
+    case "blocker": return member.onBlockerStart(ctx);
+    case "bt": return member.onBlockerTask(ctx, a[0]);
+    case "bc": return member.onBlockerCategory(ctx, a[0], n(1));
+    case "bn": {
+      const state = await getState(ctx.db, ctx.member.userId);
+      if (state?.kind !== "blocker_text") { await answer(ctx, "این مرحله دیگر فعال نیست."); return; }
+      return member.submitBlocker(ctx, state, null);
     }
-    default:
-      // Allowed by the menu but no handler: a programming error, not a user error.
-      throw new Error(`no handler for action ${action}`);
+    case "tr": return member.onTimeRequestStart(ctx, a[0]);
+    case "w": return member.onWarmup(ctx, a[0] === "start" ? "start" : "ack");
+    case "report": return reports.onReportMenu(ctx);
+    case "rs": return reports.onReportStart(ctx, a[0]);
+    case "rq": return reports.onReportAnswer(ctx, a[0], n(1), a[2]);
+    case "rm": return reports.onReportMultiToggle(ctx, a[0], n(1), n(2));
+    case "rt": return reports.onReportTask(ctx, a[0], a[1], a[2]);
+    case "pub": return pub.onPubList(ctx);
+    case "pv": return pub.onPubSlot(ctx, a[0]);
+    case "ps": return pub.onPubStatus(ctx, a[0], n(1));
+    case "pr": return pub.onPubReason(ctx, a[0], n(1));
+    case "po": return pub.onOffCalendarStart(ctx);
+    case "pp": return pub.onOffCalendarStart(ctx, a[0]);
+    case "pk": return pub.onOffCalendarNoLink(ctx, await getState(ctx.db, ctx.member.userId));
+    case "a_today": return admin.onAdminToday(ctx);
+    case "a_calendar": return admin.onAdminCalendar(ctx, 0);
+    case "ac": return admin.onAdminCalendar(ctx, n(0));
+    case "a_followup": return admin.onFollowups(ctx);
+    case "a_broadcast": return admin.onBroadcastStart(ctx);
+    case "ab": return admin.onBroadcastAudience(ctx, a[0], a[1]);
+    case "abc": return admin.onBroadcastConfirm(ctx, await getState(ctx.db, ctx.member.userId), true);
+    case "abx": return admin.onBroadcastConfirm(ctx, await getState(ctx.db, ctx.member.userId), false);
+    default: {
+      const extra = EXTRA_CALLBACKS[head];
+      if (extra) return extra(ctx, a);
+      // Allowed but no handler: a programming error, not a user error.
+      throw new Error(`no handler for action ${head}`);
+    }
   }
 }
 
