@@ -4,7 +4,10 @@ import { requireAdmin } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { getSettings } from "@/lib/repo/settings";
-import { saveSettingsAction } from "./actions";
+import { createTelegramClient } from "@/lib/telegram/client";
+import { WEBHOOK_PATH, webhookStatus, type WebhookStatus } from "@/lib/telegram/setup";
+import { formatJalali } from "@/lib/time";
+import { registerWebhookAction, saveSettingsAction } from "./actions";
 
 export default async function SettingsPage() {
   await requireAdmin();
@@ -14,6 +17,14 @@ export default async function SettingsPage() {
     ["نام کاربری ربات (TELEGRAM_BOT_USERNAME)", env.telegramBotUsername ? `@${env.telegramBotUsername}` : null],
     ["منطقه زمانی", s.timezone],
   ];
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  let bot: WebhookStatus | null = null;
+  let botError: string | null = null;
+  if (token) {
+    try { bot = await webhookStatus(createTelegramClient(token)); } catch (err) { botError = err instanceof Error ? err.message : String(err); }
+  }
+  const expectedUrl = env.appUrl ? `${env.appUrl}${WEBHOOK_PATH}` : null;
+  const webhookOk = !!bot && !!expectedUrl && bot.url === expectedUrl;
   return (
     <>
       <PageHeader title="تنظیمات" description="نام‌ها، رنگ‌ها و تنظیمات دعوت‌نامه. همه تغییرات در تاریخچه ثبت می‌شود." />
@@ -47,6 +58,25 @@ export default async function SettingsPage() {
             ))}
           </dl>
           <p className="mt-4 text-xs text-slate-500">این مقادیر از متغیرهای محیطی Vercel خوانده می‌شوند و توکن‌ها هرگز در پنل نمایش داده نمی‌شوند.</p>
+        </Card>
+        <Card title="اتصال ربات تلگرام" className="lg:col-span-3">
+          {!token ? (
+            <p className="text-sm text-accent">TELEGRAM_BOT_TOKEN در Vercel تنظیم نشده است.</p>
+          ) : botError ? (
+            <p className="text-sm text-accent">ارتباط با تلگرام برقرار نشد: {botError}</p>
+          ) : bot && (
+            <dl className="mb-4 grid gap-3 text-sm sm:grid-cols-3">
+              <div><dt className="text-xs text-slate-500">ربات</dt><dd className="ltr text-start">@{bot.username}{env.telegramBotUsername && env.telegramBotUsername.toLowerCase() !== bot.username.toLowerCase() && <span className="block text-xs text-accent">با TELEGRAM_BOT_USERNAME یکی نیست</span>}</dd></div>
+              <div><dt className="text-xs text-slate-500">Webhook</dt><dd>{webhookOk ? <span className="text-green-700 dark:text-green-400">ثبت شده</span> : <span className="text-accent">{bot.url ? "به آدرس دیگری ثبت شده" : "ثبت نشده"}</span>}</dd></div>
+              <div><dt className="text-xs text-slate-500">پیام‌های در صف تلگرام</dt><dd>{bot.pending}</dd></div>
+              {bot.lastError && <div className="sm:col-span-3"><dt className="text-xs text-slate-500">آخرین خطای تلگرام</dt><dd className="ltr text-start text-accent">{bot.lastError}{bot.lastErrorAt && ` (${formatJalali(bot.lastErrorAt, true)})`}</dd></div>}
+            </dl>
+          )}
+          {token && (
+            <ActionForm action={registerWebhookAction}>
+              <SubmitButton variant={webhookOk ? "secondary" : undefined}>{webhookOk ? "ثبت دوباره Webhook" : "ثبت Webhook ربات"}</SubmitButton>
+            </ActionForm>
+          )}
         </Card>
       </div>
     </>
