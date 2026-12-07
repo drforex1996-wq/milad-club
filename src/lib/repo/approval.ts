@@ -184,11 +184,11 @@ export async function pendingApprovals(db: Db, userId: string | null, today?: st
     `select r.version_id, r.content_id, c.title, v.version_no, u.full_name as submitter, r.requested_at, c.publish_date::text as publish_date,
             to_char(c.publish_time, 'HH24:MI') as publish_time, c.approver_id,
             (select count(*)::int from content_version_media vm where vm.version_id = v.id) as media_count,
-            ($2::date is not null and c.publish_date <= $2::date + 1) as urgent,
+            ($1::date is not null and c.publish_date <= $1::date + 1) as urgent,
             coalesce((select array_agg(p.name order by p.sort_order) from content_platforms x join platforms p on p.id = x.platform_id where x.content_id = c.id), '{}') as platforms
        from approval_requests r join content_versions v on v.id = r.version_id join content_items c on c.id = r.content_id join users u on u.id = v.submitted_by
       where r.status = 'open' and c.deleted_at is null and c.status = 'active'
-      order by c.publish_date, r.requested_at`, [userId, today ?? null]);
+      order by c.publish_date, r.requested_at`, [today ?? null]);
   if (!userId) return rows;
   const [u] = await db.query<{ role: string }>(`select role from users where id = $1`, [userId]);
   if (u?.role === "ADMIN") return rows;

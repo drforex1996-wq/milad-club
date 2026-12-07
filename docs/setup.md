@@ -20,7 +20,7 @@ cp .env.example .env.local
 
 1. در [supabase.com](https://supabase.com) پروژه جدید بسازید (منطقه نزدیک، مثلاً Frankfurt). رمز دیتابیس را جایی امن نگه دارید.
 2. در داشبورد پروژه روی **Connect** بزنید:
-   - رشته اتصال **Transaction pooler** (پورت 6543) ← `DATABASE_URL`
+   - رشته اتصال **Session pooler** (پورت 5432 روی `pooler.supabase.com`) ← `DATABASE_URL`. حالت Transaction (پورت 6543) با ارسال هم‌زمان چند کوئری درایور در Vercel ممکن است گیر کند
    - رشته اتصال **Session pooler** یا Direct (پورت 5432) ← `MIGRATION_DATABASE_URL`
 3. در `.env.local` قرار دهید و جدول‌ها را بسازید:
 
@@ -59,7 +59,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 | متغیر | مقدار |
 |---|---|
-| `DATABASE_URL` | رشته Transaction pooler (6543) |
+| `DATABASE_URL` | رشته Session pooler (پورت 5432 روی `pooler.supabase.com`) |
 | `TELEGRAM_BOT_TOKEN` | توکن BotFather |
 | `TELEGRAM_BOT_USERNAME` | نام کاربری ربات بدون @ |
 | `TELEGRAM_WEBHOOK_SECRET` | راز تصادفی بالا |
@@ -174,7 +174,7 @@ pg_restore --no-owner --dbname "$MIGRATION_DATABASE_URL" milad-club-YYYY-MM-DD.d
 |---|---|
 | ربات پاسخ نمی‌دهد | `npm run telegram:webhook -- --info` ← `Last error`. اگر 401 است، راز Webhook در Vercel و اسکریپت یکسان نیست |
 | «تنظیم نشده» در داشبورد | متغیرهای `APP_URL` یا `TELEGRAM_BOT_USERNAME` را تنظیم و دوباره Deploy کنید |
-| خطای اتصال دیتابیس | `DATABASE_URL` باید رشته Transaction pooler (6543) باشد |
+| خطای اتصال دیتابیس یا صفحه‌هایی که بارگذاری‌شان تمام نمی‌شود | `DATABASE_URL` باید رشته Session pooler (پورت 5432 روی `pooler.supabase.com`) باشد؛ اتصال مستقیم `db.<ref>.supabase.co` فقط IPv6 است و از Vercel کار نمی‌کند |
 | خطای ربات در داشبورد | جدول `telegram_updates` ستون `error` |
 
 ## ۹. آزمون پذیرش فاز ۳
