@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ActionForm, SelectField, SubmitButton, TextField } from "@/components/form";
+import { moduleOn } from "@/lib/auth/guard";
+import { versionsOf } from "@/lib/repo/approval";
+import { memberOptions } from "@/lib/repo/members";
+import { contributorsOf, listCriteria, scoresOf } from "@/lib/repo/quality";
+import { contributorsAction, scoreAction } from "../../approvals/actions";
 import { Badge, Card, PageHeader } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
@@ -26,6 +31,12 @@ export default async function ContentPage({ params, searchParams }: { params: Pr
     loadContentOptions(db), workflowSteps(db, id), listStages(db), operationalStages(db), listTasks(db, { contentId: id }), listAudit(db, { entityId: id, limit: 20 }),
   ]);
   const current = opStages.find((s) => s.key === content.stage);
+  const [approvalOn, scoringOn] = await Promise.all([moduleOn("content_approval"), moduleOn("quality_scoring")]);
+  const [versions, scores, criteria, contributors, people] = await Promise.all([
+    versionsOf(db, id), scoringOn ? scoresOf(db, id) : Promise.resolve([]), scoringOn ? listCriteria(db, true) : Promise.resolve([]),
+    contributorsOf(db, id), memberOptions(db),
+  ]);
+  const DEC: Record<string, string> = { approved: "✅ تأیید", changes_requested: "✏️ درخواست اصلاح", rejected: "❌ رد", comment: "💬 نظر" };
   const stepTone = (s: string) => (s === "done" ? "green" : s === "in_progress" ? "blue" : s === "skipped" ? "gray" : "gray") as "green" | "blue" | "gray";
 
   return (
@@ -98,6 +109,57 @@ export default async function ContentPage({ params, searchParams }: { params: Pr
                 ))}
               </div>
             )}
+          </Card>
+
+          {(approvalOn || versions.length > 0) && (
+            <Card title="نسخه‌ها و تأیید" actions={<Badge tone={content.approval_status === "approved" ? "green" : content.approval_status === "pending" ? "amber" : "gray"}>{{ not_required: "بدون نیاز", pending: "منتظر تأیید", approved: "تأییدشده", changes_requested: "نیازمند اصلاح", rejected: "ردشده" }[content.approval_status] ?? content.approval_status}</Badge>}>
+              {versions.length === 0 ? <p className="text-sm text-slate-500">تولیدکننده نسخه را از منوی «📤 ارسال محتوا» در ربات برای تأیید می‌فرستد.</p> : (
+                <ul className="space-y-3 text-sm">
+                  {versions.map((v) => (
+                    <li key={v.id} className="border-b border-slate-100 pb-2 dark:border-slate-800">
+                      <div className="flex justify-between"><span className="font-medium">نسخه {v.version_no} — {v.submitter}</span><span className="text-xs text-slate-500">{formatJalali(v.created_at, true)}</span></div>
+                      <div className="text-xs text-slate-500">{v.media_count} فایل{v.note && ` · ${v.note}`}</div>
+                      {v.decisions.map((d, i) => <div key={i} className="text-xs">{DEC[d.decision]} — {d.by}{d.comment && `: ${d.comment}`}</div>)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {content.approval_status === "pending" && <Link href="/approvals" className="mt-2 inline-block text-sm text-brand">بررسی در صفحه تأیید محتوا</Link>}
+            </Card>
+          )}
+
+          {scoringOn && (
+            <Card title="امتیاز کیفیت">
+              {scores.length > 0 && (
+                <ul className="mb-3 space-y-1 text-sm">{scores.map((s) => <li key={s.id}>⭐ {s.score.toLocaleString("fa-IR")} — {s.evaluator}{s.version_no ? ` (نسخه ${s.version_no})` : ""}{s.comment && <span className="text-xs text-slate-500"> · {s.comment}</span>}</li>)}</ul>
+              )}
+              <ActionForm action={scoreAction.bind(null, id, versions[0]?.id ?? null)} className="space-y-2">
+                <TextField name="overall" label="امتیاز کلی (۱ تا ۱۰)" dir="ltr" />
+                <details><summary className="cursor-pointer text-xs text-brand">امتیاز چندمعیاره</summary>
+                  <div className="mt-2 grid grid-cols-2 gap-2">{criteria.map((c) => <TextField key={c.key} name={`c_${c.key}`} label={`${c.name} (وزن ${c.weight})`} dir="ltr" />)}</div>
+                </details>
+                <TextField name="comment" label="توضیح" />
+                <SubmitButton variant="secondary">ثبت امتیاز{versions[0] ? ` برای نسخه ${versions[0].version_no}` : ""}</SubmitButton>
+              </ActionForm>
+            </Card>
+          )}
+
+          <Card title="سهم مشارکت">
+            <ActionForm action={contributorsAction.bind(null, id)} className="space-y-2">
+              {[...contributors, { user_id: "", name: "", role: "other", share_percent: 0, explicit: false }].map((c, i) => (
+                <div key={i} className="grid grid-cols-[2fr_1fr_1fr] gap-2">
+                  <select name="user_id" defaultValue={c.user_id} className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900" aria-label="عضو">
+                    <option value="">—</option>{people.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
+                  </select>
+                  <select name="role" defaultValue={c.role} className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900" aria-label="نقش">
+                    {[["producer", "تولید"], ["designer", "طراحی"], ["editor", "تدوین"], ["publisher", "انتشار"], ["other", "سایر"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                  <input name="share" defaultValue={c.share_percent || ""} placeholder="٪" dir="ltr" className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900" aria-label="سهم" />
+                </div>
+              ))}
+              <p className="text-xs text-slate-500">{contributors.some((c) => c.explicit) ? "سهم‌ها به‌صورت دستی تعیین شده‌اند." : "پیش‌فرض: سهم برابر برای مسئولان تولید، طراحی و تدوین."} مجموع باید ۱۰۰ باشد.</p>
+              <SubmitButton variant="secondary">ذخیره سهم‌ها</SubmitButton>
+            </ActionForm>
           </Card>
 
           <Card title="وظایف مرتبط" actions={<Link href={`/tasks/new?content=${id}`} className="text-sm text-brand hover:underline">+ وظیفه</Link>}>

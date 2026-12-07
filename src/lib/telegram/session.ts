@@ -14,7 +14,9 @@ export type BotState =
   | { kind: "offcal_url"; platformId: string; title: string }
   | { kind: "broadcast_text"; audience: { type: string; id?: string } }
   | { kind: "broadcast_confirm"; audience: { type: string; id?: string }; text: string }
-  | { kind: "media_caption"; draftId: string }
+  | { kind: "media_select"; draftId: string; ids: string[] }
+  | { kind: "media_confirm"; draftId: string; audience: Record<string, unknown> }
+  | { kind: "version_note"; draftId: string; contentId: string }
   | { kind: "approval_comment"; contentId: string; versionId: string; decision: string }
   | { kind: "idea_title" }
   | { kind: "idea_description"; title: string }
