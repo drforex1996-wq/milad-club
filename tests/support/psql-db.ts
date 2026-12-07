@@ -23,6 +23,7 @@ function psql(database: string, sql: string): string {
   if (r.error) throw r.error;
   if (r.status !== 0) {
     const msg = (r.stderr || "psql failed").replace(/^psql:[^\n]*?ERROR:\s*/m, "").trim();
+    if (process.env.PSQL_DEBUG) console.error("[psql-db]", msg.split("\n")[0], "::", sql.slice(0, 300).replace(/\s+/g, " "));
     const err = new Error(msg) as Error & { code?: string };
     if (/duplicate key/.test(msg)) err.code = "23505";
     if (/foreign key/.test(msg)) err.code = "23503";
@@ -63,10 +64,28 @@ function wrap(sql: string): { sql: string; returnsRows: boolean } {
   return { sql: `${sql};`, returnsRows: false };
 }
 
+/**
+ * Parameters are sent the way the production driver (postgres.js) sends
+ * them: as untyped server-side parameters ($1 …) whose types PostgreSQL
+ * must infer, via PREPARE … / EXECUTE. Inlining literals would hide
+ * "could not determine data type of parameter" errors that only appear
+ * with real bind parameters.
+ */
+function prepared(text: string, params: readonly unknown[]): { sql: string; returnsRows: boolean } {
+  const w = wrap(text);
+  const body = w.sql.replace(/;\s*$/, "");
+  // Like postgres.js: values travel as untyped text (null stays NULL).
+  const untyped = (v: unknown) => (v === null || v === undefined ? "NULL" : literal(typeof v === "number" || typeof v === "boolean" ? String(v) : v));
+  const args = params.length ? `(${params.map(untyped).join(", ")})` : "";
+  return { sql: `prepare q as ${body};\nexecute q${args};`, returnsRows: w.returnsRows };
+}
+
 export function psqlDb(database: string): Db {
   const db: Db = {
     async query<T>(text: string, params: readonly unknown[] = []): Promise<T[]> {
-      const { sql, returnsRows } = wrap(inline(text, params));
+      const maxParam = Math.max(0, ...[...text.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
+      if (maxParam > params.length) throw new Error(`missing parameter $${maxParam}`);
+      const { sql, returnsRows } = prepared(text, params);
       const out = psql(database, sql);
       return returnsRows ? (JSON.parse(out.trim() || "[]") as T[]) : [];
     },
