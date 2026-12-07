@@ -43,7 +43,7 @@ npm run dev                    # http://localhost:3000
 | `npm run admin:create` | ساخت ادمین اول یا بازنشانی رمز |
 | `npm run telegram:webhook` | ثبت Webhook و دستورات ربات |
 
-زمان‌بند: آدرس `/api/cron/tick` باید هر دقیقه فراخوانی شود (بخش ۶ راهنمای نصب).
+زمان‌بند: آدرس `/api/cron/tick` باید هر دقیقه فراخوانی شود. استقرار پیش‌فرض رایگان است: Supabase Free، Vercel Hobby و cron-job.org (بخش ۶ راهنمای نصب).
 
 ## فناوری‌ها
 

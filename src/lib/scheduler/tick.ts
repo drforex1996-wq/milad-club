@@ -33,6 +33,13 @@ export async function tick(db: Db, tg: TelegramClient, now = new Date(), opts: {
   const step = async (name: string, fn: () => Promise<number>) => {
     try { return await fn(); } catch (err) { r.errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`); return 0; }
   };
+  // Heartbeat: the dashboard warns when the external scheduler stops calling.
+  await step("heartbeat", async () => {
+    await db.query(
+      `insert into system_settings (key, value) values ('scheduler_heartbeat', jsonb_build_object('at', $1::text))
+       on conflict (key) do update set value = excluded.value`, [now.toISOString()]);
+    return 0;
+  });
   r.paused = await isAutomationPaused(db);
   if (!r.paused) {
     r.recurring = await step("recurring", () => planRecurringTasks(db, now));
@@ -50,4 +57,10 @@ export async function tick(db: Db, tg: TelegramClient, now = new Date(), opts: {
     r.errors.push(`worker: ${err instanceof Error ? err.message : String(err)}`);
   }
   return r;
+}
+
+/** Last scheduler run, or null if it has never run. */
+export async function lastHeartbeat(db: Db): Promise<Date | null> {
+  const [r] = await db.query<{ at: string | null }>(`select value->>'at' as at from system_settings where key = 'scheduler_heartbeat'`);
+  return r?.at ? new Date(r.at) : null;
 }

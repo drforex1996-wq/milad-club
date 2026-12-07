@@ -12,6 +12,7 @@ import type { ReportData } from "@/lib/phase4/reports";
 import { formatJalali } from "@/lib/time";
 import { moduleOn } from "@/lib/auth/guard";
 import { workload } from "@/lib/repo/workload";
+import { lastHeartbeat } from "@/lib/scheduler/tick";
 
 export default async function DashboardPage() {
   await requireAdmin();
@@ -25,6 +26,8 @@ export default async function DashboardPage() {
   const [ideasOn, workloadOn] = await Promise.all([moduleOn("idea_bank"), moduleOn("workload_management")]);
   const newIdeas = ideasOn ? (await db.query<{ n: number }>(`select count(*)::int as n from ideas where status = 'new'`))[0].n : null;
   const overloaded = workloadOn ? (await workload(db)).filter((w) => w.state === "over").length : null;
+  const beat = await lastHeartbeat(db);
+  const schedulerStale = !beat || Date.now() - beat.getTime() > 5 * 60_000;
   const achievement = ops.calendar_planned ? `${toPersianDigits(Math.round((ops.calendar_done / ops.calendar_planned) * 100))}٪` : "—";
   const setupMissing = [
     !env.telegramBotUsername && "TELEGRAM_BOT_USERNAME",
@@ -34,6 +37,13 @@ export default async function DashboardPage() {
   return (
     <>
       <PageHeader title="داشبورد" description={`وضعیت امروز، ${formatJalali(new Date())}`} />
+
+      {schedulerStale && (
+        <div className="mb-6 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100">
+          زمان‌بند {beat ? `از ${formatJalali(beat, true)} اجرا نشده است` : "هنوز هیچ‌بار اجرا نشده است"}؛ پیام‌های صبحگاهی، گزارش‌ها و هشدارها ارسال نمی‌شوند.
+          Job مربوط به <code className="ltr mx-1">/api/cron/tick</code> را در cron-job.org بررسی کنید (بخش ۶ راهنمای نصب).
+        </div>
+      )}
 
       {setupMissing.length > 0 && (
         <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
