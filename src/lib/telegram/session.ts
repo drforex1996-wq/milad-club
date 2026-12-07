@@ -19,7 +19,9 @@ export type BotState =
   | { kind: "version_note"; draftId: string; contentId: string }
   | { kind: "approval_comment"; contentId: string; versionId: string; decision: string }
   | { kind: "idea_title" }
-  | { kind: "idea_description"; title: string }
+  | { kind: "idea_description"; ideaId: string }
+  | { kind: "idea_link"; ideaId: string }
+  | { kind: "idea_reply"; ideaId: string }
   | { kind: "ai_question" };
 
 const TTL_MINUTES = 30;

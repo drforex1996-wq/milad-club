@@ -18,7 +18,7 @@ import { setFeatureEnabled } from "../../src/lib/repo/features";
 import { createMember } from "../../src/lib/repo/members";
 import { recordOffCalendar, recordPublication } from "../../src/lib/repo/publication";
 import { createTask, reportBlocker, setTaskStatus } from "../../src/lib/repo/tasks";
-import { tick } from "../../src/lib/scheduler/tick";
+import { lastHeartbeat, tick } from "../../src/lib/scheduler/tick";
 import { handleUpdate, type BotDeps } from "../../src/lib/telegram/bot";
 import type { TelegramClient } from "../../src/lib/telegram/client";
 import type { TgUpdate } from "../../src/lib/telegram/types";
@@ -133,6 +133,7 @@ describe("phase 4 integration", { skip }, () => {
     now = at(FRI, "09:00");
     const r = await tick(db, tg, now, { sleepMs: 0 });
     assert.deepEqual(r.errors, []);
+    assert.equal((await lastHeartbeat(db))?.toISOString(), now.toISOString(), "scheduler heartbeat recorded for the dashboard warning");
     const msg = tg.sent(1).find((c) => /گزارش مدیریتی هفته/.test(c.params.text))!;
     assert.ok(msg, "sent to the selected admin");
     assert.match(msg.params.text, /تحقق تقویم: ۵۰٪/);
