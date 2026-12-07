@@ -34,7 +34,7 @@ class FakeTelegram implements TelegramClient {
   }
   to(chatId: number, method?: string) { return this.calls.filter((c) => c.params.chat_id === chatId && (!method || c.method === method)); }
   last(chatId: number) { const l = this.to(chatId).filter((c) => c.method === "sendMessage" || c.method === "editMessageText"); return l[l.length - 1]; }
-  buttons(call?: { params: Record<string, any> }) { return (call?.params.reply_markup?.inline_keyboard ?? []).flat().map((b: any) => ({ text: b.text as string, data: (b.callback_data ?? b.url) as string })); }
+  buttons(call?: { params: Record<string, any> }): { text: string; data: string }[] { return (call?.params.reply_markup?.inline_keyboard ?? []).flat().map((b: any) => ({ text: b.text as string, data: (b.callback_data ?? b.url) as string })); }
   alerts() { return this.calls.filter((c) => c.method === "answerCallbackQuery" && c.params.show_alert); }
   reset() { this.calls = []; }
 }
