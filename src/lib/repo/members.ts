@@ -75,8 +75,9 @@ export interface MemberDetail {
   work_days: number[];
   work_start: string;
   work_end: string;
-  warmup_time: string;
-  checkout_time: string;
+  warmup_time: string | null;
+  checkout_time: string | null;
+  midday_time: string | null;
   status: "active" | "inactive";
   can_send_media: boolean;
   can_broadcast: boolean;
@@ -97,8 +98,8 @@ export async function getMember(db: Db, id: string): Promise<MemberDetail | null
             u.responsibilities, u.manager_id, m.full_name as manager_name, u.email::text as email,
             (u.password_hash is not null) as has_password,
             u.work_days, u.work_start::text as work_start, u.work_end::text as work_end,
-            u.warmup_time::text as warmup_time, u.checkout_time::text as checkout_time,
-            u.status, u.can_send_media, u.can_broadcast, u.joined_at, u.last_activity_at, u.created_at,
+            to_char(u.warmup_time, 'HH24:MI') as warmup_time, to_char(u.checkout_time, 'HH24:MI') as checkout_time,
+            to_char(u.midday_time, 'HH24:MI') as midday_time, u.status, u.can_send_media, u.can_broadcast, u.joined_at, u.last_activity_at, u.created_at,
             coalesce((select array_agg(p.id::text order by p.sort_order) from user_platforms up join platforms p on p.id = up.platform_id where up.user_id = u.id), '{}') as platform_ids,
             coalesce((select array_agg(p.name order by p.sort_order) from user_platforms up join platforms p on p.id = up.platform_id where up.user_id = u.id and p.deleted_at is null), '{}') as platform_names,
             t.telegram_user_id, t.username as telegram_username, t.linked_at as telegram_linked_at,
@@ -120,7 +121,7 @@ function snapshot(m: MemberDetail | MemberInput): Record<string, unknown> {
       full_name: m.fullName, avatar_url: m.avatarUrl, role: m.role, job_title_id: m.jobTitleId,
       responsibilities: m.responsibilities, manager_id: m.managerId, email: m.email,
       work_days: m.workDays, work_start: m.workStart, work_end: m.workEnd,
-      warmup_time: m.warmupTime, checkout_time: m.checkoutTime,
+      warmup_time: m.warmupTime, checkout_time: m.checkoutTime, midday_time: m.middayTime,
       platform_ids: [...m.platformIds].sort(), can_send_media: m.canSendMedia, can_broadcast: m.canBroadcast,
     };
   }
@@ -128,7 +129,7 @@ function snapshot(m: MemberDetail | MemberInput): Record<string, unknown> {
     full_name: m.full_name, avatar_url: m.avatar_url, role: m.role, job_title_id: m.job_title_id,
     responsibilities: m.responsibilities, manager_id: m.manager_id, email: m.email,
     work_days: m.work_days, work_start: m.work_start.slice(0, 5), work_end: m.work_end.slice(0, 5),
-    warmup_time: m.warmup_time.slice(0, 5), checkout_time: m.checkout_time.slice(0, 5),
+    warmup_time: m.warmup_time, checkout_time: m.checkout_time, midday_time: m.midday_time,
     platform_ids: [...m.platform_ids].sort(), can_send_media: m.can_send_media, can_broadcast: m.can_broadcast,
   };
 }
@@ -177,13 +178,13 @@ export async function createMember(db: Db, input: MemberInput, actorId: string |
     await assertReferences(tx, input);
     const [{ id }] = await tx.query<{ id: string }>(
       `insert into users (full_name, avatar_url, role, job_title_id, responsibilities, manager_id, email,
-                          work_days, work_start, work_end, warmup_time, checkout_time, can_send_media, can_broadcast)
-       values ($1, $2, $3, $4, $5, $6, $7, $8::smallint[], $9::time, $10::time, $11::time, $12::time, $13, $14)
+                          work_days, work_start, work_end, warmup_time, checkout_time, can_send_media, can_broadcast, midday_time)
+       values ($1, $2, $3, $4, $5, $6, $7, $8::smallint[], $9::time, $10::time, $11::time, $12::time, $13, $14, $15::time)
        returning id`,
       [
         input.fullName, input.avatarUrl, input.role, input.jobTitleId, input.responsibilities, input.managerId, input.email,
         intArray(input.workDays), input.workStart, input.workEnd, input.warmupTime, input.checkoutTime,
-        input.canSendMedia, input.canBroadcast,
+        input.canSendMedia, input.canBroadcast, input.middayTime,
       ],
     );
     if (input.platformIds.length) {
@@ -213,13 +214,13 @@ export async function updateMember(db: Db, id: string, input: MemberInput, actor
     await tx.query(
       `update users set full_name = $2, avatar_url = $3, role = $4, job_title_id = $5, responsibilities = $6,
               manager_id = $7, email = $8::citext, work_days = $9::smallint[], work_start = $10::time, work_end = $11::time,
-              warmup_time = $12::time, checkout_time = $13::time, can_send_media = $14, can_broadcast = $15,
+              warmup_time = $12::time, checkout_time = $13::time, can_send_media = $14, can_broadcast = $15, midday_time = $16::time,
               password_hash = case when $4 = 'ADMIN' and lower($8::text) is not distinct from lower(email::text) then password_hash else null end
         where id = $1`,
       [
         id, input.fullName, input.avatarUrl, input.role, input.jobTitleId, input.responsibilities, input.managerId, input.email,
         intArray(input.workDays), input.workStart, input.workEnd, input.warmupTime, input.checkoutTime,
-        input.canSendMedia, input.canBroadcast,
+        input.canSendMedia, input.canBroadcast, input.middayTime,
       ],
     );
     await tx.query(`delete from user_platforms where user_id = $1`, [id]);

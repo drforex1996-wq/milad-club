@@ -11,7 +11,7 @@
     "test": "tsx --test --test-concurrency=1 tests/unit/*.test.ts tests/integration/*.test.ts",
     "test:unit": "tsx --test tests/unit/*.test.ts",
     "test:integration": "tsx --test --test-concurrency=1 tests/integration/*.test.ts",
-    "test:db": "psql \"$DATABASE_URL\" -X -q -v ON_ERROR_STOP=1 -f supabase/tests/phase1_test.sql",
+    "test:db": "for f in supabase/tests/*.sql; do psql \"$DATABASE_URL\" -X -q -v ON_ERROR_STOP=1 -f $f || exit 1; done",
     "db:migrate": "tsx scripts/migrate.ts",
     "admin:create": "tsx scripts/create-admin.ts",
     "telegram:webhook": "tsx scripts/set-webhook.ts"

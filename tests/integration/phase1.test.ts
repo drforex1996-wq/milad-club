@@ -150,7 +150,7 @@ describe("phase 1 integration", { skip }, () => {
     let deps: BotDeps;
 
     before(async () => {
-      deps = { store: createBotStore(db), tg, panelUrl: "https://panel.milad.test" };
+      deps = { store: createBotStore(db), db, tg, panelUrl: "https://panel.milad.test", phase: 1 };
       memberId = await createMember(db, input({ full_name: "رضا <سوشال>", platform_ids: [] }), adminId);
       ({ token } = await issueInvitation(db, memberId, 72, adminId));
     });

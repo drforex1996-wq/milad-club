@@ -1,5 +1,6 @@
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
+import "@/lib/phases";
 import { createBotStore } from "@/lib/repo/bot-store";
 import { handleUpdate } from "@/lib/telegram/bot";
 import { createTelegramClient, type TelegramClient } from "@/lib/telegram/client";
@@ -31,8 +32,10 @@ export async function POST(req: Request): Promise<Response> {
 
   tg ??= createTelegramClient(env.telegramBotToken);
   const panelUrl = env.appUrl;
+  const db = getDb();
   const outcome = await handleUpdate(update, {
-    store: createBotStore(getDb()),
+    store: createBotStore(db),
+    db,
     tg,
     panelUrl,
     log: (msg, extra) => console.error(`[telegram] ${msg}`, extra),

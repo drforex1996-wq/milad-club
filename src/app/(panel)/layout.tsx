@@ -12,14 +12,19 @@ import { Nav, type NavItem } from "./nav";
  * on (organisation level) and its pages exist in the deployed phase.
  * The feature control center, settings and audit log are always available.
  */
-const NAV: (NavItem & { feature?: string })[] = [
+const NAV: (NavItem & { features?: string[] })[] = [
   { href: "/", label: "داشبورد", icon: "🏠" },
-  { href: "/members", label: "اعضای تیم", icon: "👥", feature: "team_management" },
-  { href: "/job-titles", label: "عناوین شغلی", icon: "🏷️", feature: "team_management" },
-  { href: "/platforms", label: "پلتفرم‌ها", icon: "📱", feature: "team_management" },
-  { href: "/calendar", label: "تقویم محتوایی", icon: "📅", feature: "content_calendar" },
-  { href: "/tasks", label: "وظایف", icon: "🎯", feature: "task_management" },
+  { href: "/members", label: "اعضای تیم", icon: "👥", features: ["team_management"] },
+  { href: "/calendar", label: "تقویم محتوایی", icon: "📅", features: ["content_calendar"] },
+  { href: "/tasks", label: "وظایف", icon: "🎯", features: ["task_management"] },
+  { href: "/reports", label: "گزارش‌های روزانه", icon: "📋", features: ["interactive_reporting", "daily_checkout", "midday_check"] },
+  { href: "/publication", label: "وضعیت انتشار", icon: "📢", features: ["publication_tracking"] },
+  { href: "/followups", label: "موانع و پیگیری‌ها", icon: "⚠️", features: ["task_management", "delay_alerts"] },
+  { href: "/notifications", label: "مرکز پیام‌ها", icon: "✉️" },
   { href: "/features", label: "مرکز مدیریت قابلیت‌ها", icon: "🧩" },
+  { href: "/automations", label: "اتوماسیون‌ها", icon: "⏱️" },
+  { href: "/job-titles", label: "عناوین شغلی", icon: "🏷️", features: ["team_management"] },
+  { href: "/platforms", label: "پلتفرم‌ها", icon: "📱", features: ["team_management"] },
   { href: "/settings", label: "تنظیمات", icon: "⚙️" },
   { href: "/audit", label: "تاریخچه فعالیت‌ها", icon: "📜" },
 ];
@@ -29,7 +34,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
   const db = getDb();
   const [features, settings] = await Promise.all([listFeatures(db), getSettings(db)]);
   const on = new Set(features.filter((f) => f.effective).map((f) => f.key));
-  const items = NAV.filter((i) => !i.feature || (on.has(i.feature) && isImplemented(i.feature)));
+  const items = NAV.filter((i) => !i.features || i.features.some((f) => on.has(f) && isImplemented(f)));
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">

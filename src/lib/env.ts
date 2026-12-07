@@ -24,5 +24,7 @@ export const env = {
     const vercel = optional("VERCEL_PROJECT_PRODUCTION_URL");
     return vercel ? `https://${vercel}` : null;
   },
+  /** Shared secret for /api/cron/tick (Vercel Cron sends it as a Bearer token). */
+  get cronSecret() { return optional("CRON_SECRET"); },
   get isProduction() { return process.env.NODE_ENV === "production"; },
 };
