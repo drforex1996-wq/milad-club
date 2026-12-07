@@ -68,7 +68,7 @@ export async function planAdminSchedules(db: Db, now: Date): Promise<number> {
        from notification_schedules s
        cross join users u
        join telegram_accounts t on t.user_id = u.id and t.unlinked_at is null and not t.is_blocked
-      where s.audience = 'admins' and s.is_active
+      where s.audience = 'admins' and s.is_active and s.key <> 'monthly_report'
         and (s.active_from is null or $1::date >= s.active_from) and (s.active_until is null or $1::date <= s.active_until)
         and $4::smallint = any (coalesce(s.days, '{0,1,2,3,4,5,6}'::smallint[]))
         and $3::int >= extract(epoch from s.default_time)::int / 60
