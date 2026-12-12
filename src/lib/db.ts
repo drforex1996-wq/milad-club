@@ -21,6 +21,37 @@ const TX_TIMEOUT_MS = 40_000;
 const STALE_MS = 15_000;
 let lastUsed = 0;
 
+/**
+ * At most MAX_CONNECTIONS queries (or transactions) in flight per instance.
+ * postgres.js pipelines extra queries onto busy connections, and the
+ * Supavisor transaction pooler can stall on pipelined messages (the server
+ * then waits forever in ClientRead). Keeping in-flight work at or below the
+ * pool size means every query gets a connection of its own.
+ */
+const MAX_CONNECTIONS = 3;
+let inFlight = 0;
+const waiting: (() => void)[] = [];
+
+function acquire(): Promise<void> {
+  if (inFlight < MAX_CONNECTIONS) { inFlight++; return Promise.resolve(); }
+  return new Promise<void>((resolve) => waiting.push(resolve)); // the slot is handed over on release
+}
+
+function release(): void {
+  const next = waiting.shift();
+  if (next) next();
+  else inFlight = Math.max(0, inFlight - 1);
+}
+
+async function limited<T>(work: () => Promise<T>): Promise<T> {
+  await acquire();
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
 class DatabaseTimeoutError extends Error {
   constructor() { super("پایگاه داده پاسخ نداد؛ اتصال تازه شد. دوباره امتحان کنید."); }
 }
@@ -36,7 +67,7 @@ function client(): postgres.Sql {
   if (!globalThis.__miladSql) {
     globalThis.__miladSql = postgres(env.databaseUrl, {
       prepare: false,
-      max: 3,
+      max: MAX_CONNECTIONS,
       idle_timeout: 5,
       max_lifetime: 60,
       connect_timeout: 10,
@@ -63,6 +94,8 @@ function resetPool(): void {
 }
 
 async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  // A query abandoned by the watchdog may still fail later; never leave that unhandled.
+  work.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => { resetPool(); reject(new DatabaseTimeoutError()); }, ms);
@@ -74,23 +107,25 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-function wrap(sql: postgres.Sql | postgres.TransactionSql, inTransaction: boolean): Db {
+/** Top level: the pool is looked up per call, so a replaced pool is picked up at once. */
+function wrap(source: postgres.TransactionSql | null, inTransaction: boolean): Db {
+  const current = (): postgres.Sql | postgres.TransactionSql => source ?? client();
   return {
     async query<T>(text: string, params: readonly unknown[] = []): Promise<T[]> {
-      const run = (sql.unsafe(text, params as postgres.ParameterOrJSON<never>[]) as unknown as Promise<T[]>)
+      const run = () => (current().unsafe(text, params as postgres.ParameterOrJSON<never>[]) as unknown as Promise<T[]>)
         .finally(() => { lastUsed = Date.now(); });
-      // Inside a transaction the outer watchdog covers the whole transaction.
-      return inTransaction ? run : withTimeout(run, QUERY_TIMEOUT_MS);
+      // Inside a transaction the connection is already reserved and the outer watchdog covers it.
+      if (inTransaction) return run();
+      return limited(() => withTimeout(run(), QUERY_TIMEOUT_MS));
     },
     async tx<T>(fn: (db: Db) => Promise<T>): Promise<T> {
       // Nested calls reuse the open transaction.
-      if (inTransaction) return fn(wrap(sql, true));
-      const result = await withTimeout((sql as postgres.Sql).begin((t) => fn(wrap(t, true))) as Promise<T>, TX_TIMEOUT_MS);
-      return result as T;
+      if (inTransaction) return fn(wrap(source, true));
+      return limited(() => withTimeout((client().begin((t) => fn(wrap(t, true)))) as Promise<T>, TX_TIMEOUT_MS));
     },
   };
 }
 
 export function getDb(): Db {
-  return wrap(client(), false);
+  return wrap(null, false);
 }
