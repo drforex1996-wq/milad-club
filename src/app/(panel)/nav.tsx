@@ -19,6 +19,7 @@ export function Nav({ items }: { items: NavItem[] }) {
           <Link
             key={item.href}
             href={item.href}
+            prefetch={false}
             aria-current={active ? "page" : undefined}
             className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition ${active
               ? "bg-white/15 font-semibold text-white"
