@@ -19,6 +19,7 @@ export interface MemberInput {
   middayTime: string | null;
   platformIds: string[];
   canSendMedia: boolean;
+  canEditCalendar: boolean;
   canBroadcast: boolean;
 }
 
@@ -121,6 +122,7 @@ export function parseMemberInput(form: RawForm, opts: { selfId?: string } = {}):
       warmupTime, checkoutTime, middayTime,
       platformIds,
       canSendMedia: bool(form, "can_send_media"),
+      canEditCalendar: bool(form, "can_edit_calendar"),
       canBroadcast: bool(form, "can_broadcast"),
     },
   };

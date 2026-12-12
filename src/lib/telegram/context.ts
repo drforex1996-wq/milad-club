@@ -10,6 +10,8 @@ export interface Member {
   fullName: string;
   role: Role;
   status: "active" | "inactive";
+  /** May open the social media calendar Mini App (admins always can). */
+  canEditCalendar?: boolean;
 }
 
 /** Everything a handler needs for one update. */

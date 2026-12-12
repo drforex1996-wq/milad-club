@@ -73,6 +73,18 @@ export function mainMenuKeyboard(role: Role, enabled: ReadonlySet<string>, panel
   return { inline_keyboard: rows(buttons) };
 }
 
+/** Mini App path of the social media calendar. */
+export const MINI_CALENDAR_PATH = "/m";
+
+/**
+ * Main menu plus, for calendar editors, a first row that opens the
+ * social media calendar Mini App. Telegram requires an https URL.
+ */
+export function menuWithCalendar(keyboard: InlineKeyboard, opts: { canEdit: boolean; appUrl: string | null; enabled: ReadonlySet<string> }): InlineKeyboard {
+  if (!opts.canEdit || !opts.enabled.has("content_calendar") || !opts.appUrl?.startsWith("https://")) return keyboard;
+  return { inline_keyboard: [[{ text: "🗓 تقویم سوشال مدیا", web_app: { url: `${opts.appUrl.replace(/\/+$/, "")}${MINI_CALENDAR_PATH}` } }], ...keyboard.inline_keyboard] };
+}
+
 export function backKeyboard(): InlineKeyboard {
   return { inline_keyboard: [[{ text: "🏠 منوی اصلی", callback_data: "menu" }]] };
 }
