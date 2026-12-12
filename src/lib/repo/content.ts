@@ -131,7 +131,7 @@ function params(i: ContentInput): unknown[] {
     i.producerId, i.designerId, i.editorId, i.publisherId, i.approverId, i.deadline, i.priority, i.notes];
 }
 
-export async function createContent(db: Db, i: ContentInput, actorId: string | null, importKey?: string): Promise<string> {
+export async function createContent(db: Db, i: ContentInput, actorId: string | null, importKey?: string, actorType: "admin" | "member" = "admin"): Promise<string> {
   return db.tx(async (tx) => {
     await checkRefs(tx, i);
     const [{ id }] = await tx.query<{ id: string }>(
@@ -143,12 +143,12 @@ export async function createContent(db: Db, i: ContentInput, actorId: string | n
     if (i.platformIds.length) {
       await tx.query(`insert into content_platforms (content_id, platform_id) select $1, unnest($2::uuid[])`, [id, uuidArray(i.platformIds)]);
     }
-    await writeAudit(tx, { actorUserId: actorId, actorType: "admin", action: "content.create", entityType: "content", entityId: id, next: snapshot(i) });
+    await writeAudit(tx, { actorUserId: actorId, actorType, action: "content.create", entityType: "content", entityId: id, next: snapshot(i) });
     return id;
   });
 }
 
-export async function updateContent(db: Db, id: string, i: ContentInput, actorId: string | null, reason?: string | null): Promise<void> {
+export async function updateContent(db: Db, id: string, i: ContentInput, actorId: string | null, reason?: string | null, actorType: "admin" | "member" = "admin"): Promise<void> {
   await db.tx(async (tx) => {
     const before = await getContent(tx, id);
     if (!before) throw new DomainError("محتوا پیدا نشد.");
@@ -165,7 +165,7 @@ export async function updateContent(db: Db, id: string, i: ContentInput, actorId
     }
     const changes = diff(rowSnapshot(before), snapshot(i));
     if (changes) {
-      await writeAudit(tx, { actorUserId: actorId, actorType: "admin", action: "content.update", entityType: "content", entityId: id, previous: changes.previous, next: changes.next, reason });
+      await writeAudit(tx, { actorUserId: actorId, actorType, action: "content.update", entityType: "content", entityId: id, previous: changes.previous, next: changes.next, reason });
       if ("publish_date" in changes.next || "publish_time" in changes.next) {
         await notifyScheduleChange(tx, id, i.title, `${before.publish_date} ${before.publish_time ?? ""} ← ${i.publishDate} ${i.publishTime ?? ""}`.trim());
       }
@@ -199,12 +199,12 @@ async function notifyScheduleChange(db: Db, id: string, title: string, change: s
   for (const p of people) await enqueueText(db, p.id, text, `schedule_changed:${id}:${p.id}:${stamp}`, { featureKey: "content_calendar", kind: "alert.schedule_changed" });
 }
 
-export async function setContentStatus(db: Db, id: string, status: "active" | "cancelled", actorId: string | null, reason: string | null): Promise<void> {
+export async function setContentStatus(db: Db, id: string, status: "active" | "cancelled", actorId: string | null, reason: string | null, actorType: "admin" | "member" = "admin"): Promise<void> {
   const rows = await db.query<{ prev: string }>(
     `update content_items c set status = $2 from (select status as prev from content_items where id = $1) p
       where c.id = $1 and c.deleted_at is null returning p.prev`, [id, status]);
   if (!rows.length) throw new DomainError("محتوا پیدا نشد.");
-  await writeAudit(db, { actorUserId: actorId, actorType: "admin", action: status === "cancelled" ? "content.cancel" : "content.restore", entityType: "content", entityId: id, previous: { status: rows[0].prev }, next: { status }, reason });
+  await writeAudit(db, { actorUserId: actorId, actorType, action: status === "cancelled" ? "content.cancel" : "content.restore", entityType: "content", entityId: id, previous: { status: rows[0].prev }, next: { status }, reason });
 }
 
 export async function deleteContent(db: Db, id: string, actorId: string | null, reason: string): Promise<void> {

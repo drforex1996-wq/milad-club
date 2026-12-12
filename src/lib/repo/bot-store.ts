@@ -20,13 +20,13 @@ export function createBotStore(db: Db): BotStore {
     },
 
     async findMemberByTelegramId(telegramUserId): Promise<LinkedMember | null> {
-      const [row] = await db.query<{ user_id: string; full_name: string; role: LinkedMember["role"]; status: LinkedMember["status"] }>(
-        `select u.id as user_id, u.full_name, u.role, u.status
+      const [row] = await db.query<{ user_id: string; full_name: string; role: LinkedMember["role"]; status: LinkedMember["status"]; can_edit_calendar: boolean }>(
+        `select u.id as user_id, u.full_name, u.role, u.status, u.can_edit_calendar
            from telegram_accounts t join users u on u.id = t.user_id
           where t.telegram_user_id = $1::bigint and t.unlinked_at is null and u.deleted_at is null`,
         [telegramUserId],
       );
-      return row ? { userId: row.user_id, fullName: row.full_name, role: row.role, status: row.status } : null;
+      return row ? { userId: row.user_id, fullName: row.full_name, role: row.role, status: row.status, canEditCalendar: row.can_edit_calendar } : null;
     },
 
     async redeemInvitation(tokenHash, user, chatId) {

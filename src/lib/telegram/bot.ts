@@ -8,7 +8,7 @@ import * as admin from "./handlers/admin";
 import * as member from "./handlers/member";
 import * as pub from "./handlers/publication";
 import * as reports from "./handlers/reports";
-import { backKeyboard, mainMenuKeyboard, type Role } from "./menus";
+import { backKeyboard, mainMenuKeyboard, menuWithCalendar, type Role } from "./menus";
 import { clearState, getState } from "./session";
 import { T, helpText, menuText, profileText, welcomeText, type MemberProfile } from "./texts";
 import type { TgCallbackQuery, TgMessage, TgUpdate, TgUser } from "./types";
@@ -163,7 +163,10 @@ function context(deps: BotDeps, m: Member, enabled: Set<string>, chatId: number,
 }
 
 async function menu(ctx: Ctx, phase: number, intro?: string) {
-  const view = { text: intro ?? menuText(ctx.member.fullName), keyboard: mainMenuKeyboard(ctx.member.role, ctx.enabled, ctx.panelUrl, phase) };
+  const keyboard = menuWithCalendar(mainMenuKeyboard(ctx.member.role, ctx.enabled, ctx.panelUrl, phase), {
+    canEdit: ctx.member.role === "ADMIN" || !!ctx.member.canEditCalendar, appUrl: ctx.panelUrl, enabled: ctx.enabled,
+  });
+  const view = { text: intro ?? menuText(ctx.member.fullName), keyboard };
   if (ctx.callback) await show(ctx, view);
   else await send(ctx, view.text, view.keyboard);
 }

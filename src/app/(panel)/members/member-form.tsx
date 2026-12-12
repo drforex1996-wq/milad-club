@@ -59,6 +59,8 @@ export function MemberForm({ action, member, options, submitLabel }: {
         <Checkbox name="can_send_media" label="مجوز ارسال رسانه در ربات" defaultChecked={member?.can_send_media}
           hint="با فعال شدن ماژول توزیع رسانه (فاز ۳) استفاده می‌شود." />
         <Checkbox name="can_broadcast" label="مجوز ارسال گروهی" defaultChecked={member?.can_broadcast} />
+        <Checkbox name="can_edit_calendar" label="مجوز ویرایش تقویم سوشال مدیا (مینی‌اپ تلگرام)" defaultChecked={member?.can_edit_calendar}
+          hint="دکمه «🗓 تقویم سوشال مدیا» در ربات برای این عضو نمایش داده می‌شود. ادمین‌ها همیشه دسترسی دارند." />
       </div>
 
       {member && <TextField name="reason" label="دلیل تغییر" hint="اختیاری؛ در تاریخچه ثبت می‌شود" />}
